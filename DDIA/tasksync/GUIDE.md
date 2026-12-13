@@ -424,7 +424,7 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 
 | Marco | Escopo | Status | Critérios de Aceite (TDD + DDIA) | Última Revisão |
 | :--- | :--- | :--- | :--- | :--- |
-| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-11-29 (Parcial: `VersionVector` — Aprovado c/ Ressalvas) |
+| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-12-13 (Parcial: `VersionVector` & `MVRegister` — Aprovado) |
 | **Marco 2** | `cmd/client` + `internal/client` (SQLite, Outbox, SyncEngine, CLI) | `[ ] Pendente` | Persistência local em SQLite sem CGO; *Outbox Pattern* transacional; 2 clientes offline convergem com preservação e resolução de *siblings*. | — |
 | **Marco 3** | `sync-server` + `db-router` (Região Única + Redis + PG Leader/Followers) | `[ ] Pendente` | Arquitetura Hexagonal; `MetadataStore` atualiza `{epoch, lsn}` real; `hash(user_id)` fixo; fallback para Leader quando `follower_lsn < last_write_lsn` validado via Testcontainers + Toxiproxy. | — |
 | **Marco 4** | `global-router` + `replicator` (Multi-Região All-to-All + Pruning) | `[ ] Pendente` | Afinidade por *Home Region* + Circuit Breaker; replicação assíncrona entre regiões com `CausalBuffer` (*Consistent Prefix Reads* sob *write overtaking*); *pruning* seguro via `stable_vv`. | — |
@@ -433,6 +433,20 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 ### Histórico de Revisões (Principal Engineer)
 
 *As revisões executadas pela skill `principal-engineer-revisor` serão registradas cronologicamente abaixo.*
+
+#### [2026-12-13] — Marco 1 (Revisão Parcial: Tarefa 1.2 `MVRegister[T]` & Fechamento 1.1): APROVADO
+- **Comandos Verificados:** `go vet ./...` (PASS), `go test -race -v ./...` (PASS — `ok tasksync/pkg/crdt 1.092s` e pós-revisão `1.044s`; todos os subtestes + 100 execuções `rapid` em `TestVersionVector` e `TestMVRegister`)
+- **Pontos Positivos:**
+  - `pkg/crdt` mantém *Functional Core* puro (zero I/O, zero `time.Now()`, zero LWW baseado em relógio físico).
+  - `MVRegister[T].Merge` ([`mv_register.go#L50-L78`](./pkg/crdt/mv_register.go#L50-L78)) preserva *siblings* concorrentes, deduplica `Dot`s ativos em ambos os operandos, descarta entradas causalmente dominadas e isola slices/mapas contra mutação colateral.
+  - Cobertura completa de cenários TDD (*table-driven*) e propriedades algébricas com `pgregory.net/rapid` (comutatividade, associatividade e idempotência).
+  - Comparações lado a lado registradas em [`reviews/01-01-version-vector/`](./reviews/01-01-version-vector/REVIEW.md) e [`reviews/01-02-mv-register/`](./reviews/01-02-mv-register/REVIEW.md).
+- **Bloqueadores / Ajustes Solicitados:**
+  - Nenhum bloqueador.
+  - `[SUGESTÃO]` Checagem defensiva de `seen[entry.Dot]` nos dois loops de `Merge`, pré-alocação com *capacity hints*, ordenação canônica por `(Dot.ActorID, Dot.Sequence)` e *value receivers* nos métodos sem mutação (demonstrado em [`mv_register_alt.go`](./reviews/01-02-mv-register/mv_register_alt.go)).
+- **Notas DDIA & Perguntas de Reflexão:**
+  - *MV-Register* garante zero perda silenciosa para valores atômicos (título/descrição), onde uma escrita causal subsequente após `Merge` domina e colapsa todos os *siblings* anteriores; para coleções de itens independentes (tags), essa semântica exige um *Add-Wins Set* (`ORSet[T]`).
+- **Próximo Passo Recomendado:** Iniciar a **Tarefa 1.3 (`ORSet[T]`)** via `/tdd-scaffold` para criar os contratos e testes RED em `pkg/crdt/or_set.go` e `pkg/crdt/or_set_test.go`.
 
 #### [2026-11-29] — Marco 1 (Revisão Parcial: `VersionVector`): APROVADO COM RESSALVAS
 - **Comandos Verificados:** `go test -race -v ./...` (PASS — todos os subtestes + 100 execuções `rapid` em `tasksync/pkg/crdt`), `go vet ./...` (PASS)

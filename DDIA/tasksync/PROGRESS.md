@@ -13,10 +13,10 @@ O módulo Go `tasksync` (`go 1.25.5`, dependências `stretchr/testify` e `pgrego
   - Operações implementadas e testadas: `CreateVector` (filtrando zeros e isolando o mapa), `Clone`, `Increment` (retornando `Dot` e validando mapa `nil`), `Contains`, `Merge` (máximo por ator sem mutação colateral) e `Compare`.
   - Cobertura de testes unitários (*table-driven* para `Contains` e `Compare`) e *property-based testing* com `rapid` provando comutatividade, associatividade e idempotência de `VersionVector.Merge`.
   - Revisão de Principal Engineer e referência alternativa lado a lado registradas em [`reviews/01-01-version-vector/`](./reviews/01-01-version-vector/REVIEW.md) (aguardando OK explícito para fechamento em [`GUIDE.md`](./GUIDE.md)).
-- **Multi-Value Register — Scaffold TDD (Estado RED) (`pkg/crdt/mv_register.go` e `mv_register_test.go`):**
-  - Contratos definidos: `Sibling[T]{Value, Dot}` e `MVRegister[T]{Entries, VersionVector}`.
-  - Métodos já implementados pelo autor: `NewMVRegister[T]`, `Set`, `Values` e `Clone`.
-  - **Pronto para implementação (Estado RED):** `Merge(other MVRegister[T]) MVRegister[T]` estruturado com `panic("not implemented")` e suíte completa de testes (*table-driven* para concorrência, dominância causal, colapso pós-resolução, idempotência, registro vazio e isolamento + propriedades algébricas com `rapid`) pronta em `pkg/crdt/mv_register_test.go`.
+- **Multi-Value Register (`pkg/crdt/mv_register.go` e `mv_register_test.go`):**
+  - Contratos e métodos implementados e testados: `Sibling[T]{Value, Dot}`, `MVRegister[T]{Entries, VersionVector}`, `NewMVRegister[T]`, `Set`, `Values`, `Clone` e `Merge`.
+  - Cobertura de testes *table-driven* (concorrência com preservação de *siblings*, dominância causal, colapso pós-resolução, idempotência, registro vazio e isolamento de memória) e propriedades algébricas com `rapid` aprovadas com `-race`.
+  - Revisão de Principal Engineer (`APROVADO`) e alternativa lado a lado registradas em [`reviews/01-02-mv-register/`](./reviews/01-02-mv-register/REVIEW.md).
 
 ---
 
@@ -31,7 +31,7 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 
 ### Marco 1 — `pkg/crdt` (Functional Core Puro: Causalidade & CRDTs)
 - [x] **1.1** `Dot` & `VersionVector` (`CreateVector`, `Clone`, `Increment`, `Contains`, `Merge`, `Compare` + testes `rapid` + review em `reviews/01-01-version-vector/`)
-- [~] **1.2** `MVRegister[T]` — preservação de *siblings* concorrentes e resolução causal (`Set`, `Values`, `Clone`, `Merge` + testes concorrentes e `rapid`)
+- [x] **1.2** `MVRegister[T]` — preservação de *siblings* concorrentes e resolução causal (`Set`, `Values`, `Clone`, `Merge` + testes concorrentes e `rapid` + review em `reviews/01-02-mv-register/`)
 - [ ] **1.3** `ORSet[T]` — *Observed-Remove / Add-Wins Set* para tags/etiquetas de cards
 - [ ] **1.4** `OperationEnvelope` & `CausalBuffer` — retenção e liberação em cascata para *Consistent Prefix Reads* (proteção contra *write overtaking*)
 - [ ] **1.5** `Pruner` & `MatrixClock` (`stable_vv`) — estabilidade causal inter-regional, compactação de oplog/tombstones e *actor eviction* com `epoch`
@@ -64,13 +64,11 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 
 ## 3. Tarefa Ativa
 
-**Tarefa 1.2 — Implementar `MVRegister[T].Merge` (`pkg/crdt/mv_register.go` — Estado RED pronto)**
+**Tarefa 1.3 — `ORSet[T]` (*Observed-Remove / Add-Wins Set* para tags/etiquetas de cards)**
 
-- **Próximo passo imediato (subproblemas ordenados):**
-  1. **Indexar `Dots` presentes em cada lado** (ou verificar interseção de `Dot`s entre `m.Entries` e `other.Entries`) para deduplicar entradas idênticas sem duplicar *siblings*.
-  2. **Filtrar entradas sobreviventes de `m.Entries` e `other.Entries`:** um `Sibling` de `m` sobrevive se também existir em `other.Entries` **ou** se `other.VersionVector` ainda não tiver observado seu `Dot` (`!other.VersionVector.Contains(entry.Dot)`); simetricamente para `other.Entries` contra `m.VersionVector`.
-  3. **Combinar o contexto causal e isolar memória:** calcular `m.VersionVector.Merge(other.VersionVector)` e retornar um novo `MVRegister[T]` sem compartilhar *slices* ou mapas com os operandos.
-  4. **Validar no terminal** com `go vet ./...` e `go test -race -v ./pkg/crdt -run TestMVRegister` até ficar GREEN, depois acionar o **Modo 3 — Revisão e Fechamento**.
+- **Próximo passo imediato:**
+  1. Acionar `/tdd-scaffold` para decompor o problema e criar os contratos iniciais (`panic("not implemented")`) em `pkg/crdt/or_set.go` e a suíte TDD RED em `pkg/crdt/or_set_test.go` (incluindo *Add-Wins* concorrente, remoção observada e propriedades algébricas com `rapid`).
+  2. Gerar ou assistir ao *Video Overview* no NotebookLM usando o prompt estruturado da Tarefa 1.3.
 
 ---
 
@@ -82,7 +80,9 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 - **Asserções dentro de `rapid.Check`:** dentro de `rapid.Check(t, func(r *rapid.T) { ... })`, passe sempre `r` (e não o `t` externo) para `assert.*`/`require.*`; usar `t` impede o `rapid` de detectar falhas e fazer *shrinking* do contraexemplo.
 - **Parâmetro de subtestes `t.Run`:** nomeie sempre `func(t *testing.T)` (nunca `func(*testing.T)`), garantindo que falhas de asserção sejam atribuídas ao subteste específico e não ao teste pai.
 - **Encadeamento com *pointer receiver*:** métodos com receptor ponteiro `(m *MVRegister[T])` que retornam valor `MVRegister[T]` não podem ser encadeados (`a.Merge(b).Merge(c)` não compila porque o retorno temporário não é endereçável); armazene em variável intermediária (`ab := a.Merge(b); ab.Merge(c)`).
+- **Conjuntos idiomáticos (`Set`) e tipos `comparable`:** um *Set* em Go usa `map[Chave]struct{}` e atribui o literal `struct{}{}` (0 bytes). Só structs com todos os campos `comparable` (`Dot`) podem ser chaves de `map` — `Sibling[T]` com `T any` não pode. Pré-alocar mapas/slices com `make(..., len)` e checar `seen` nos dois loops evita alocações e duplicatas em dados desserializados.
 
 ### Invariantes e Insights de DDIA
 - **Igualdade estrutural vs. causal em `VersionVector`:** filtrar contadores `0` na construção (`CreateVector`) faz com que `maps.Equal(v1, v2)` coincida com a equivalência causal `v1.Compare(v2) == EQUAL`.
 - **Guarda de `Sequence == 0` no `Dot`:** proteger `VersionVector.Contains(dot)` para retornar `false` quando `dot.Sequence == 0` evita que um `Dot{}` não inicializado seja tratado falsamente como já observado.
+- **Regra simétrica do `MVRegister.Merge`:** um `Sibling` sobrevive se ainda está ativo nas `Entries` do lado oposto **ou** se seu `Dot` ainda não está contido no `VersionVector` oposto; se está no `VersionVector` oposto mas ausente das `Entries` opostas, foi sobrescrito causalmente e é descartado. Uma chamada subsequente de `Set` após `Merge` gera um novo `Dot` sob o `VersionVector` unido, colapsando os *siblings* anteriores em toda a topologia.

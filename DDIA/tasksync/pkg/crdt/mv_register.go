@@ -48,5 +48,31 @@ func (m *MVRegister[T]) Clone() MVRegister[T] {
 }
 
 func (m *MVRegister[T]) Merge(other MVRegister[T]) MVRegister[T] {
-	panic("not implemented")
+	activeDots := make(map[Dot]struct{})
+	seen := make(map[Dot]struct{})
+
+	survivor := make([]Sibling[T], 0)
+
+	for _, entry := range other.Entries {
+		activeDots[entry.Dot] = struct{}{}
+	}
+
+	for _, entry := range m.Entries {
+		if _, exists := activeDots[entry.Dot]; exists || !other.VersionVector.Contains(entry.Dot) {
+			seen[entry.Dot] = struct{}{}
+			survivor = append(survivor, entry)
+		}
+	}
+
+	for _, entry := range other.Entries {
+		if _, exists := seen[entry.Dot]; !exists && !m.VersionVector.Contains(entry.Dot) {
+			survivor = append(survivor, entry)
+		}
+	}
+
+	mergedVector := m.VersionVector.Merge(other.VersionVector)
+	return MVRegister[T]{
+		Entries:       survivor,
+		VersionVector: mergedVector,
+	}
 }
