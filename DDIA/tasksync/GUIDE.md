@@ -424,7 +424,7 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 
 | Marco | Escopo | Status | Critérios de Aceite (TDD + DDIA) | Última Revisão |
 | :--- | :--- | :--- | :--- | :--- |
-| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-12-13 (Parcial: `VersionVector` & `MVRegister` — Aprovado) |
+| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-12-19 (Parcial: `ORSet[T]` — Aprovado) |
 | **Marco 2** | `cmd/client` + `internal/client` (SQLite, Outbox, SyncEngine, CLI) | `[ ] Pendente` | Persistência local em SQLite sem CGO; *Outbox Pattern* transacional; 2 clientes offline convergem com preservação e resolução de *siblings*. | — |
 | **Marco 3** | `sync-server` + `db-router` (Região Única + Redis + PG Leader/Followers) | `[ ] Pendente` | Arquitetura Hexagonal; `MetadataStore` atualiza `{epoch, lsn}` real; `hash(user_id)` fixo; fallback para Leader quando `follower_lsn < last_write_lsn` validado via Testcontainers + Toxiproxy. | — |
 | **Marco 4** | `global-router` + `replicator` (Multi-Região All-to-All + Pruning) | `[ ] Pendente` | Afinidade por *Home Region* + Circuit Breaker; replicação assíncrona entre regiões com `CausalBuffer` (*Consistent Prefix Reads* sob *write overtaking*); *pruning* seguro via `stable_vv`. | — |
@@ -433,6 +433,19 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 ### Histórico de Revisões (Principal Engineer)
 
 *As revisões executadas pela skill `principal-engineer-revisor` serão registradas cronologicamente abaixo.*
+
+#### [2026-12-19] — Marco 1 (Revisão Parcial: Tarefa 1.3 `ORSet[T]`): APROVADO
+- **Comandos Verificados:** `go vet ./...` (PASS), `go test -race -v ./...` (PASS — `TestORSet`, `TestMVRegister` e `TestVersionVector` verdes + 100 execuções `rapid` em cada), `go test -race -count=1 ./...` pós-revisão (PASS — `ok tasksync/pkg/crdt 1.087s`)
+- **Pontos Positivos:**
+  - *Functional Core* puro e aderente ao DDIA Cap. 5 (*ORSWOT* sem *tombstones* infinitos, apoiado no `VersionVector`).
+  - `ORSet[T]` ([`or_set.go`](./pkg/crdt/or_set.go)) garante semântica *Add-Wins*, isolamento profundo com `maps.Clone` e `Merge` em $O(1)$ sem mapas auxiliares.
+  - Comparação lado a lado registrada em [`reviews/01-03-or-set/`](./reviews/01-03-or-set/REVIEW.md).
+- **Bloqueadores / Ajustes Solicitados:**
+  - Nenhum bloqueador.
+  - `[SUGESTÃO]` Simplificar `Contains` para `return len(s.Elements[elem]) > 0`, pular mapas internos vazios em `Clone` (renomeando `values` para `cloned`), usar `CreateVector(nil)` em `NewORSet` e extrair helper `addDot` (demonstrado em [`or_set_alt.go`](./reviews/01-03-or-set/or_set_alt.go)).
+- **Notas DDIA & Perguntas de Reflexão:**
+  - *OR-Set* resolve conflitos de tags automaticamente via *Add-Wins*, mas não garante ordem causal de exibição quando mensagens chegam fora de ordem (*write overtaking* entre regiões) — papel do `CausalBuffer` na próxima tarefa.
+- **Próximo Passo Recomendado:** Iniciar a **Tarefa 1.4 (`OperationEnvelope` & `CausalBuffer`)** via `/tdd-scaffold` para criar os contratos e testes RED em `pkg/crdt/causal_buffer.go` e `pkg/crdt/causal_buffer_test.go`.
 
 #### [2026-12-13] — Marco 1 (Revisão Parcial: Tarefa 1.2 `MVRegister[T]` & Fechamento 1.1): APROVADO
 - **Comandos Verificados:** `go vet ./...` (PASS), `go test -race -v ./...` (PASS — `ok tasksync/pkg/crdt 1.092s` e pós-revisão `1.044s`; todos os subtestes + 100 execuções `rapid` em `TestVersionVector` e `TestMVRegister`)
