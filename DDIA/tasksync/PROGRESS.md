@@ -21,6 +21,10 @@ O módulo Go `tasksync` (`go 1.25.5`, dependências `stretchr/testify` e `pgrego
   - Contratos e métodos implementados e testados: `ORSet[T]{Elements, VersionVector}`, `NewORSet[T]`, `Add`, `Remove`, `Contains`, `Values`, `Clone` e `Merge`.
   - Cobertura de testes *table-driven* (*Add-Wins* concorrente, remoção observada vs. não observada, *remove* seguido de *re-add*, idempotência, conjunto vazio, isolamento profundo de mapas) e propriedades algébricas com `rapid` aprovadas com `-race`.
   - Revisão de Principal Engineer (`APROVADO`) e alternativa lado a lado registradas em [`reviews/01-03-or-set/`](./reviews/01-03-or-set/REVIEW.md).
+- **Causal Buffer (`pkg/crdt/causal_buffer.go` e `causal_buffer_test.go`):**
+  - Contratos e métodos implementados e testados: `OperationEnvelope` (`Clone`), `CausalBuffer` (`NewCausalBuffer`, `Submit`, `PendingCount`, `PendingOps`).
+  - Cobertura de testes *table-driven* (*write overtaking*, cascata multi-salto, concorrência, duplicatas entregues/pendentes, `Dot` inválido e isolamento de memória) e prova via `rapid` de *liveness*, entrega única e *Consistent Prefix Reads* aprovadas com `-race`.
+  - Revisão de Principal Engineer (`APROVADO`) e alternativa lado a lado registradas em [`reviews/01-04-causal-buffer/`](./reviews/01-04-causal-buffer/REVIEW.md).
 
 ---
 
@@ -37,7 +41,7 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 - [x] **1.1** `Dot` & `VersionVector` (`CreateVector`, `Clone`, `Increment`, `Contains`, `Merge`, `Compare` + testes `rapid` + review em `reviews/01-01-version-vector/`)
 - [x] **1.2** `MVRegister[T]` — preservação de *siblings* concorrentes e resolução causal (`Set`, `Values`, `Clone`, `Merge` + testes concorrentes e `rapid` + review em `reviews/01-02-mv-register/`)
 - [x] **1.3** `ORSet[T]` — *Observed-Remove / Add-Wins Set* para tags/etiquetas de cards (`Add`, `Remove`, `Contains`, `Values`, `Clone`, `Merge` + testes *Add-Wins* e `rapid` + review em `reviews/01-03-or-set/`)
-- [ ] **1.4** `OperationEnvelope` & `CausalBuffer` — retenção e liberação em cascata para *Consistent Prefix Reads* (proteção contra *write overtaking*)
+- [x] **1.4** `OperationEnvelope` & `CausalBuffer` — retenção e liberação em cascata para *Consistent Prefix Reads* (proteção contra *write overtaking* + testes `rapid` + review em `reviews/01-04-causal-buffer/`)
 - [ ] **1.5** `Pruner` & `MatrixClock` (`stable_vv`) — estabilidade causal inter-regional, compactação de oplog/tombstones e *actor eviction* com `epoch`
 
 ### Marco 2 — Cliente Offline-First (`cmd/client` + `internal/client`)
@@ -68,11 +72,11 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 
 ## 3. Tarefa Ativa
 
-**Tarefa 1.4 — `OperationEnvelope` & `CausalBuffer` (proteção contra *write overtaking* e *Consistent Prefix Reads*)**
+**Tarefa 1.5 — `Pruner` & `MatrixClock` (`stable_vv`) — encerramento do Marco 1 (`pkg/crdt`)**
 
 - **Próximo passo imediato:**
-  1. Acionar `/tdd-scaffold` para decompor o problema e criar os contratos iniciais (`panic("not implemented")`) em `pkg/crdt/causal_buffer.go` e a suíte TDD RED em `pkg/crdt/causal_buffer_test.go`.
-  2. Gerar ou assistir ao *Video Overview* no NotebookLM usando o prompt estruturado da Tarefa 1.4.
+  1. Acionar `/tdd-scaffold` para decompor o problema e criar os contratos iniciais (`panic("not implemented")`) em `pkg/crdt/pruner.go` e a suíte TDD RED em `pkg/crdt/pruner_test.go`.
+  2. Gerar ou assistir ao *Video Overview* no NotebookLM usando o prompt estruturado da Tarefa 1.5.
 
 ---
 
@@ -86,9 +90,11 @@ Legenda: `[x]` Concluído | `[~]` Em andamento | `[ ]` Pendente
 - **Encadeamento com *pointer receiver*:** métodos com receptor ponteiro `(m *MVRegister[T])` que retornam valor `MVRegister[T]` não podem ser encadeados (`a.Merge(b).Merge(c)` não compila porque o retorno temporário não é endereçável); armazene em variável intermediária (`ab := a.Merge(b); ab.Merge(c)`).
 - **Conjuntos idiomáticos (`Set`) e tipos `comparable`:** um *Set* em Go usa `map[Chave]struct{}` e atribui o literal `struct{}{}` (0 bytes). Só structs com todos os campos `comparable` (`Dot`) podem ser chaves de `map` — `Sibling[T]` com `T any` não pode. Pré-alocar mapas/slices com `make(..., len)` e checar `seen` nos dois loops evita alocações e duplicatas em dados desserializados.
 - **Mapas aninhados e slices filtrados:** ao criar um slice para filtrar um mapa, use `make([]T, 0, len(m))` + `append` (nunca `make([]T, len(m))`). Em `map[K]map[SubK]struct{}`, inicialize o mapa interno antes da escrita e faça `maps.Clone` em cada nível interno no `Clone()`; para consultar pertinência, use `_, ok := nested[k1][k2]` (seguro mesmo se `nested[k1]` for `nil`).
+- **Tipos de valor vs. referência em `Clone()` e loops em cascata:** `bytes.Clone` isola slices `[]byte` (preservando `nil`). Em loops de desbloqueio em cascata (`for { progressed := false; ... }`), valide **todas** as dependências antes de liberar (flag `canDeliver` / helper `isReady`), e aplique o bloco `if canDeliver` sempre **fora** do loop de dependências.
 
 ### Invariantes e Insights de DDIA
 - **Igualdade estrutural vs. causal em `VersionVector`:** filtrar contadores `0` na construção (`CreateVector`) faz com que `maps.Equal(v1, v2)` coincida com a equivalência causal `v1.Compare(v2) == EQUAL`.
 - **Guarda de `Sequence == 0` no `Dot`:** proteger `VersionVector.Contains(dot)` para retornar `false` quando `dot.Sequence == 0` evita que um `Dot{}` não inicializado seja tratado falsamente como já observado.
 - **Regra simétrica do `MVRegister.Merge`:** um `Sibling` sobrevive se ainda está ativo nas `Entries` do lado oposto **ou** se seu `Dot` ainda não está contido no `VersionVector` oposto; se está no `VersionVector` oposto mas ausente das `Entries` opostas, foi sobrescrito causalmente e é descartado. Uma chamada subsequente de `Set` após `Merge` gera um novo `Dot` sob o `VersionVector` unido, colapsando os *siblings* anteriores em toda a topologia.
 - **OR-Set sem *tombstones* infinitos (*ORSWOT*):** `Remove` apaga a chave de `Elements` sem criar *tombstone* nem deixar mapa vazio; o `VersionVector` retém os `Dot`s observados, garantindo propagação de remoções e semântica *Add-Wins* no `Merge` (cada adição concorrente nasce com um `Dot` novo não observado pela remoção).
+- **Consistent Prefix Reads com `CausalBuffer`:** uma operação só é entregue quando `Delivered` domina **todo** o seu `CausalContext` (nunca olhando apenas `OpID`); liberar pendentes em cascata garante ordem causal válida mesmo sob *write overtaking* e duplicatas na rede.

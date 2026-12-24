@@ -424,7 +424,7 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 
 | Marco | Escopo | Status | Critérios de Aceite (TDD + DDIA) | Última Revisão |
 | :--- | :--- | :--- | :--- | :--- |
-| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-12-19 (Parcial: `ORSet[T]` — Aprovado) |
+| **Marco 1** | `pkg/crdt` (`VersionVector`, `MVRegister`, `ORSet`, `CausalBuffer`, `Pruner`) | `[~] Em Progresso` | Zero I/O e zero `time.Now()`; `go test -race ./...` verde; leis de comutatividade/associatividade/idempotência provadas com `rapid`; cobertura dos 6 itens do checklist TDD. | 2026-12-23 (Parcial: `CausalBuffer` — Aprovado) |
 | **Marco 2** | `cmd/client` + `internal/client` (SQLite, Outbox, SyncEngine, CLI) | `[ ] Pendente` | Persistência local em SQLite sem CGO; *Outbox Pattern* transacional; 2 clientes offline convergem com preservação e resolução de *siblings*. | — |
 | **Marco 3** | `sync-server` + `db-router` (Região Única + Redis + PG Leader/Followers) | `[ ] Pendente` | Arquitetura Hexagonal; `MetadataStore` atualiza `{epoch, lsn}` real; `hash(user_id)` fixo; fallback para Leader quando `follower_lsn < last_write_lsn` validado via Testcontainers + Toxiproxy. | — |
 | **Marco 4** | `global-router` + `replicator` (Multi-Região All-to-All + Pruning) | `[ ] Pendente` | Afinidade por *Home Region* + Circuit Breaker; replicação assíncrona entre regiões com `CausalBuffer` (*Consistent Prefix Reads* sob *write overtaking*); *pruning* seguro via `stable_vv`. | — |
@@ -433,6 +433,20 @@ Este repositório conta com três skills especializadas configuradas em `.agents
 ### Histórico de Revisões (Principal Engineer)
 
 *As revisões executadas pela skill `principal-engineer-revisor` serão registradas cronologicamente abaixo.*
+
+#### [2026-12-23] — Marco 1 (Revisão Parcial: Tarefa 1.4 `OperationEnvelope` & `CausalBuffer`): APROVADO
+- **Comandos Verificados:** `go vet ./...` (PASS), `go test -race -count=1 -v ./...` (PASS — `ok tasksync/pkg/crdt 1.085s`; pós-revisão `1.082s`; `TestCausalBuffer`, `TestMVRegister`, `TestORSet` e `TestVersionVector` + 100 execuções `rapid` em cada)
+- **Pontos Positivos:**
+  - *Functional Core* puro garantindo *Consistent Prefix Reads* contra *write overtaking* entre regiões (DDIA Cap. 5).
+  - Isolamento completo de `Payload` (`bytes.Clone`) e `CausalContext` (`Clone()`) em `OperationEnvelope`, `NewCausalBuffer`, `Submit` e `PendingOps`.
+  - Prova via `rapid` de *liveness*, entrega única e ordenação causal em 100 DAGs aleatórios com duplicatas e permutações arbitrárias.
+  - Comparação lado a lado registrada em [`reviews/01-04-causal-buffer/`](./reviews/01-04-causal-buffer/REVIEW.md).
+- **Bloqueadores / Ajustes Solicitados:**
+  - Nenhum bloqueador.
+  - `[SUGESTÃO]` Extrair helpers `isReady` e `deliver` (garantindo avanço monotônico em `b.Delivered`), evitar `Clone()` em duplicatas pendentes e ordenar IDs desbloqueados por `(ActorID, Sequence)` para *replay* determinístico (demonstrado em [`causal_buffer_alt.go`](./reviews/01-04-causal-buffer/causal_buffer_alt.go)).
+- **Notas DDIA & Perguntas de Reflexão:**
+  - `CausalBuffer` garante ordem causal de entrega, mas em partições prolongadas precisa de *anti-entropy* no `Replicator` (Marco 4) e de compactação segura via `stable_vv` na próxima tarefa.
+- **Próximo Passo Recomendado:** Iniciar a **Tarefa 1.5 (`Pruner` & `MatrixClock` / `stable_vv`)** via `/tdd-scaffold` para fechar o **Marco 1 (`pkg/crdt`)**.
 
 #### [2026-12-19] — Marco 1 (Revisão Parcial: Tarefa 1.3 `ORSet[T]`): APROVADO
 - **Comandos Verificados:** `go vet ./...` (PASS), `go test -race -v ./...` (PASS — `TestORSet`, `TestMVRegister` e `TestVersionVector` verdes + 100 execuções `rapid` em cada), `go test -race -count=1 ./...` pós-revisão (PASS — `ok tasksync/pkg/crdt 1.087s`)
